@@ -1,0 +1,79 @@
+services:
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: medical-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    expose:
+      - "11434"
+    networks:
+      - medical-network
+  ollama-model:
+    image: ollama/ollama:latest
+    container_name: medical-ollama-model
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull mistral"
+    restart: "no"
+    networks:
+      - medical-network
+  mirth:
+    image: nextgenhealthcare/connect:4.5.2
+    container_name: medical-mirth
+    depends_on:
+      ollama-model:
+        condition: service_completed_successfully
+    environment:
+      VMOPTIONS: "-Xmx1024m"
+    ports:
+      - "8443:8443"
+      - "8080:8080"
+      - "8081:8081"
+      - "8082:8082"
+    expose:
+      - "8081"
+    volumes:
+      - mirth_appdata:/opt/connect/appdata
+    
+    networks:
+      - medical-network
+
+  frontend:
+    build: ./frontend
+    container_name: medical-ai-frontend
+    depends_on:
+      - mirth
+    ports:
+      - "3000:80"
+    restart: unless-stopped
+    networks:
+      - medical-network
+  postgres:
+    image: postgres:16
+    container_name: medical-postgres
+    environment:
+      POSTGRES_DB: medical_ai_db
+      POSTGRES_USER: medical_ai_user
+      POSTGRES_PASSWORD: medical_ai_local_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medical_ai_user -d medical_ai_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+networks:
+  medical-network:
+    driver: bridge    
+volumes:
+  ollama_data:
+  mirth_appdata:
+  postgres_data:
